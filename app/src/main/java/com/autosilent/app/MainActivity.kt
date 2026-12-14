@@ -2,7 +2,6 @@ package com.autosilent.app
 
 import android.Manifest
 import android.app.Activity
-import android.app.NotificationManager
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,6 +12,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -40,6 +41,8 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var masterSwitch: Switch
     private lateinit var repeatSwitch: Switch
+    private lateinit var noDndVibrateSwitch: Switch
+    private lateinit var lastCallDebugText: TextView
     private lateinit var startValue: TextView
     private lateinit var endValue: TextView
     private lateinit var vipList: LinearLayout
@@ -106,24 +109,34 @@ class MainActivity : Activity() {
             isChecked = SettingsStore.isEnabled(this@MainActivity)
             setOnCheckedChangeListener { _, enabled ->
                 SettingsStore.setEnabled(this@MainActivity, enabled)
-                val notifications = getSystemService(NotificationManager::class.java)
                 val audio = getSystemService(AudioManager::class.java)
                 if (!enabled) {
                     AlarmScheduler.cancelAll(this@MainActivity)
-                    if (notifications.isNotificationPolicyAccessGranted) {
-                        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                    }
+                    audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    EmergencyRinger.stopRinging(this@MainActivity)
                 } else {
                     AlarmScheduler.scheduleAll(this@MainActivity)
-                    if (AlarmScheduler.isWithinSilentHours(this@MainActivity) &&
-                        notifications.isNotificationPolicyAccessGranted) {
-                        audio.ringerMode = AudioManager.RINGER_MODE_SILENT
+                    if (AlarmScheduler.isWithinSilentHours(this@MainActivity)) {
+                        applySilentMode(this@MainActivity)
                     }
                 }
                 refreshDashboard()
             }
         }
         masterCard.addView(masterSwitch)
+        noDndVibrateSwitch = Switch(this).apply {
+            text = "Vibrate Silent (No DND banner)"
+            textSize = 15f
+            isChecked = SettingsStore.noDndVibrateMode(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                SettingsStore.setNoDndVibrateMode(this@MainActivity, checked)
+                if (SettingsStore.isEnabled(this@MainActivity) &&
+                    AlarmScheduler.isWithinSilentHours(this@MainActivity)) {
+                    applySilentMode(this@MainActivity)
+                }
+            }
+        }
+        masterCard.addView(noDndVibrateSwitch)
         page.addView(masterCard)
 
         val scheduleCard = card()
@@ -181,27 +194,38 @@ class MainActivity : Activity() {
         }
         safeguardCard.addView(repeatSwitch)
         safeguardCard.addView(label("Ring on the second call from the same number within 3 minutes.", 12, "#667085"))
-        safeguardCard.addView(actionButton("Test Silent / Normal Toggle") {
-            val notifications = getSystemService(NotificationManager::class.java)
-            if (!notifications.isNotificationPolicyAccessGranted) {
-                toast("Grant Do Not Disturb access first")
+        lastCallDebugText = label("No incoming call diagnostics yet.", 12, "#344054").apply {
+            setSingleLine(true)
+        }
+        safeguardCard.addView(lastCallDebugText)
+        val testButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        testButtons.addView(actionButton("Test Vibrate / Normal Toggle") {
+            val audio = getSystemService(AudioManager::class.java)
+            if (audio.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                applySilentMode(this@MainActivity)
             } else {
-                val audio = getSystemService(AudioManager::class.java)
-                audio.ringerMode = if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) {
-                    AudioManager.RINGER_MODE_NORMAL
-                } else {
-                    AudioManager.RINGER_MODE_SILENT
-                }
-                toast("Ringer mode: " + if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) "Silent" else "Normal")
+                audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
             }
-        })
+            toast("Ringer mode: " + when (audio.ringerMode) {
+                AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
+                AudioManager.RINGER_MODE_SILENT -> "Silent"
+                else -> "Normal"
+            })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        testButtons.addView(actionButton("Test Emergency Ring (3s)") {
+            EmergencyRinger.startRinging(this@MainActivity)
+            Handler(Looper.getMainLooper()).postDelayed({
+                EmergencyRinger.stopRinging(this@MainActivity)
+            }, 3_000L)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        safeguardCard.addView(testButtons)
         page.addView(safeguardCard)
 
         val permissionCard = card()
         permissionCard.addView(sectionTitle("Permissions & Battery"))
-        dndStatus = permissionRow(permissionCard, "Do Not Disturb Access") {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-        }
         alarmStatus = permissionRow(permissionCard, "Exact Alarm Access") {
             requestExactAlarmPermission()
         }
@@ -269,25 +293,25 @@ class MainActivity : Activity() {
         })
     }
     private fun refreshDashboard() {
-        val notifications = getSystemService(NotificationManager::class.java)
-        val dndOk = notifications.isNotificationPolicyAccessGranted
         val alarmOk = AlarmScheduler.canScheduleExactAlarms(this)
         val callOk = hasPermission(READ_PHONE_STATE) && hasPermission(READ_CALL_LOG)
         val batteryOk = getSystemService(PowerManager::class.java)
             .isIgnoringBatteryOptimizations(packageName)
         val enabled = SettingsStore.isEnabled(this)
-        val allOk = dndOk && alarmOk && callOk && batteryOk
+        val allOk = alarmOk && callOk && batteryOk
 
         // Returning from Android's special-access screens must activate the schedule.
         if (enabled && alarmOk) {
             AlarmScheduler.scheduleAll(this)
-            if (dndOk) applyCurrentScheduleState()
+            if (AlarmScheduler.isWithinSilentHours(this)) applySilentMode(this)
         }
 
         statusCard.background = rounded(if (enabled && allOk) "#E8F5E9" else "#FFF3E0", 18)
         statusText.setTextColor(Color.parseColor(if (enabled && allOk) "#1B5E20" else "#8A4B08"))
         statusText.text = if (enabled) {
-            val state = if (AlarmScheduler.isWithinSilentHours(this)) "SILENT HOURS" else "SCHEDULED"
+            val state = if (AlarmScheduler.isWithinSilentHours(this)) {
+                if (SettingsStore.noDndVibrateMode(this)) "VIBRATE HOURS" else "SILENT HOURS"
+            } else "SCHEDULED"
             "$state • Silent ${formatTime(SettingsStore.startHour(this), SettingsStore.startMinute(this))} – ${formatTime(SettingsStore.endHour(this), SettingsStore.endMinute(this))}" +
                 if (allOk) "\nAll permissions ready" else "\nSome permissions are pending"
         } else {
@@ -296,9 +320,11 @@ class MainActivity : Activity() {
 
         masterSwitch.isChecked = enabled
         repeatSwitch.isChecked = SettingsStore.isRepeatCallBreakthrough(this)
+        noDndVibrateSwitch.isChecked = SettingsStore.noDndVibrateMode(this)
+        lastCallDebugText.text = SettingsStore.lastCallDebug(this)
+            .ifBlank { "No incoming call diagnostics yet." }
         startValue.text = formatTime(SettingsStore.startHour(this), SettingsStore.startMinute(this))
         endValue.text = formatTime(SettingsStore.endHour(this), SettingsStore.endMinute(this))
-        setPermissionStatus(dndStatus, dndOk)
         setPermissionStatus(alarmStatus, alarmOk)
         setPermissionStatus(callStatus, callOk)
         setPermissionStatus(batteryStatus, batteryOk)
@@ -330,18 +356,19 @@ class MainActivity : Activity() {
             else SettingsStore.setEndTime(this, selectedHour, selectedMinute)
             if (SettingsStore.isEnabled(this)) {
                 AlarmScheduler.scheduleAll(this)
-                applyCurrentScheduleState()
+                if (AlarmScheduler.isWithinSilentHours(this)) applySilentMode(this)
             }
             refreshDashboard()
         }, hour, minute, false).show()
     }
 
     private fun applyCurrentScheduleState() {
-        val notifications = getSystemService(NotificationManager::class.java)
-        if (!notifications.isNotificationPolicyAccessGranted) return
-        getSystemService(AudioManager::class.java).ringerMode =
-            if (AlarmScheduler.isWithinSilentHours(this)) AudioManager.RINGER_MODE_SILENT
-            else AudioManager.RINGER_MODE_NORMAL
+        if (AlarmScheduler.isWithinSilentHours(this)) {
+            applySilentMode(this)
+        } else {
+            getSystemService(AudioManager::class.java).ringerMode =
+                AudioManager.RINGER_MODE_NORMAL
+        }
     }
 
     private fun openContactPicker() {
