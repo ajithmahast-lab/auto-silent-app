@@ -56,6 +56,16 @@ class MainActivity : Activity() {
     private lateinit var updateNotes: TextView
     private lateinit var updateButton: Button
     private var availableRelease: UpdateManager.Release? = null
+    private val callDebugHandler = Handler(Looper.getMainLooper())
+    private val callDebugRefresh = object : Runnable {
+        override fun run() {
+            if (::lastCallDebugText.isInitialized) {
+                lastCallDebugText.text = SettingsStore.lastCallDebug(this@MainActivity)
+                    .ifBlank { "No incoming call diagnostics yet." }
+                callDebugHandler.postDelayed(this, 1_000L)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +76,13 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::statusText.isInitialized) refreshDashboard()
+        callDebugHandler.removeCallbacks(callDebugRefresh)
+        callDebugHandler.post(callDebugRefresh)
+    }
+
+    override fun onPause() {
+        callDebugHandler.removeCallbacks(callDebugRefresh)
+        super.onPause()
     }
 
     private fun buildDashboard() {
