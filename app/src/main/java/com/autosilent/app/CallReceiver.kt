@@ -1,57 +1,81 @@
 package com.autosilent.app
 
-import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.telephony.TelephonyManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class CallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
-        val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
-        val settingsEnabled = SettingsStore.isEnabled(context)
-        val notifications = context.getSystemService(NotificationManager::class.java)
-        val audio = context.getSystemService(AudioManager::class.java)
-
-        when (state) {
-            TelephonyManager.EXTRA_STATE_RINGING -> {
-                val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
-                    ?.takeIf { it.isNotBlank() } ?: return
-                if (!settingsEnabled || !AlarmScheduler.isWithinSilentHours(context) ||
-                    !notifications.isNotificationPolicyAccessGranted) return
-
-                val now = System.currentTimeMillis()
-                val digits = SettingsStore.normalizeNumber(number)
-                val repeated = SettingsStore.isRepeatCallBreakthrough(context) &&
-                    digits.isNotEmpty() &&
-                    digits == SettingsStore.lastCallerDigits(context) &&
-                    now - SettingsStore.lastCallTimeMs(context) in 0L..180_000L
-                val vip = SettingsStore.isVipNumber(context, number)
-
-                SettingsStore.setLastCaller(context, digits, now)
-                if (vip || repeated) {
-                    SettingsStore.setWasUnmutedForCall(context, true)
-                    audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                    audio.setStreamVolume(
-                        AudioManager.STREAM_RING,
-                        audio.getStreamMaxVolume(AudioManager.STREAM_RING),
-                        0
-                    )
-                }
-            }
-
+        when (intent.getStringExtra(TelephonyManager.EXTRA_STATE)) {
+            TelephonyManager.EXTRA_STATE_OFFHOOK -> EmergencyRinger.stopRinging(context)
             TelephonyManager.EXTRA_STATE_IDLE -> {
+                EmergencyRinger.stopRinging(context)
                 if (SettingsStore.wasUnmutedForCall(context)) {
                     SettingsStore.setWasUnmutedForCall(context, false)
-                    if (SettingsStore.isEnabled(context) &&
-                        AlarmScheduler.isWithinSilentHours(context) &&
-                        notifications.isNotificationPolicyAccessGranted) {
-                        audio.ringerMode = AudioManager.RINGER_MODE_SILENT
+                    if (SettingsStore.isEnabled(context) && AlarmScheduler.isWithinSilentHours(context)) {
+                        applySilentMode(context)
                     }
                 }
+                SettingsStore.clearActiveCall(context)
             }
+            TelephonyManager.EXTRA_STATE_RINGING -> handleRinging(context, intent)
         }
+    }
+
+    private fun handleRinging(context: Context, intent: Intent) {
+        val rawNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+        // Android may first send RINGING without a number, then repeat with the number.
+        if (rawNumber.isNullOrBlank()) return
+        val digits = rawNumber.filter { it.isDigit() }.takeLast(10)
+        if (digits.isEmpty()) return
+
+        val now = System.currentTimeMillis()
+        if (SettingsStore.activeCallDigits(context) == digits &&
+            now - SettingsStore.activeCallStartMs(context) < DUPLICATE_RINGING_WINDOW_MS) return
+        SettingsStore.setActiveCall(context, digits, now)
+
+        if (!SettingsStore.isEnabled(context)) return
+        val audio = context.getSystemService(AudioManager::class.java)
+        val withinHours = AlarmScheduler.isWithinSilentHours(context)
+        val alreadySilentOrVibrating = audio.ringerMode == AudioManager.RINGER_MODE_VIBRATE ||
+            audio.ringerMode == AudioManager.RINGER_MODE_SILENT
+        if (!withinHours && !alreadySilentOrVibrating) {
+            SettingsStore.setLastCallDebug(context, diagnostic(now, digits, "Call detected (normal mode)"))
+            return
+        }
+
+        val isVip = SettingsStore.vipContacts(context).any { (_, phone) ->
+            phone.filter { it.isDigit() }.takeLast(10) == digits
+        }
+        val isRepeat = SettingsStore.isRepeatCallBreakthrough(context) &&
+            SettingsStore.lastCallerDigits(context) == digits &&
+            (now - SettingsStore.lastCallTimeMs(context)) in 1L..180_000L
+
+        SettingsStore.setLastCaller(context, digits, now)
+        val reason = when {
+            isVip -> "VIP match -> Ringing"
+            isRepeat -> "2nd call -> Ringing"
+            else -> "1st call (kept silent)"
+        }
+        SettingsStore.setLastCallDebug(context, diagnostic(now, digits, reason))
+        if (isVip || isRepeat) {
+            SettingsStore.setWasUnmutedForCall(context, true)
+            EmergencyRinger.startRinging(context)
+        }
+    }
+
+    private fun diagnostic(now: Long, digits: String, reason: String): String {
+        val time = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(now))
+        return "$time • ****${digits.takeLast(4)} • $reason"
+    }
+
+    companion object {
+        private const val DUPLICATE_RINGING_WINDOW_MS = 15_000L
     }
 }
