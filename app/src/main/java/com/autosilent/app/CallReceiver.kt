@@ -50,21 +50,20 @@ class CallReceiver : BroadcastReceiver() {
             return
         }
 
-        val isVip = SettingsStore.vipContacts(context).any { (_, phone) ->
-            phone.filter { it.isDigit() }.takeLast(10) == digits
-        }
-        val isRepeat = SettingsStore.isRepeatCallBreakthrough(context) &&
-            SettingsStore.lastCallerDigits(context) == digits &&
-            (now - SettingsStore.lastCallTimeMs(context)) in 1L..180_000L
+        val isVip = SettingsStore.isVipNumber(context, rawNumber)
+        val callCount = if (isVip) 0
+            else SettingsStore.recordIncomingCallAndGetCount(context, digits, now)
+        val repeatEnabled = SettingsStore.isRepeatCallBreakthrough(context)
 
         SettingsStore.setLastCaller(context, digits, now)
+        val shouldRingForRepeat = !isVip && repeatEnabled && callCount >= 3
         val reason = when {
             isVip -> "VIP match -> Ringing"
-            isRepeat -> "2nd call -> Ringing"
-            else -> "1st call (kept silent)"
+            shouldRingForRepeat -> "Call #$callCount (repeat) -> Ringing"
+            else -> "Call #$callCount/3 (kept silent)"
         }
         SettingsStore.setLastCallDebug(context, diagnostic(now, digits, reason))
-        if (isVip || isRepeat) {
+        if (isVip || shouldRingForRepeat) {
             SettingsStore.setWasUnmutedForCall(context, true)
             EmergencyRinger.startRinging(context)
         }
