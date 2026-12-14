@@ -1,6 +1,7 @@
 package com.autosilent.app
 
 import android.content.Context
+import android.media.AudioManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -16,11 +17,49 @@ object SettingsStore {
     private const val KEY_WAS_UNMUTED = "was_unmuted_for_call"
     private const val KEY_LAST_CALLER = "last_caller_digits"
     private const val KEY_LAST_CALL_TIME = "last_call_time_ms"
+    private const val KEY_NO_DND_VIBRATE = "no_dnd_vibrate_mode"
+    private const val KEY_LAST_CALL_DEBUG = "last_call_debug"
+    private const val KEY_ACTIVE_CALL_DIGITS = "active_call_digits"
+    private const val KEY_ACTIVE_CALL_START = "active_call_start_ms"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
+
+    fun noDndVibrateMode(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NO_DND_VIBRATE, true)
+
+    fun setNoDndVibrateMode(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NO_DND_VIBRATE, value).apply()
+    }
+
+    fun lastCallDebug(context: Context): String =
+        prefs(context).getString(KEY_LAST_CALL_DEBUG, "") ?: ""
+
+    fun setLastCallDebug(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_LAST_CALL_DEBUG, value).apply()
+    }
+
+    fun activeCallDigits(context: Context): String =
+        prefs(context).getString(KEY_ACTIVE_CALL_DIGITS, "") ?: ""
+
+    fun activeCallStartMs(context: Context): Long =
+        prefs(context).getLong(KEY_ACTIVE_CALL_START, 0L)
+
+    fun setActiveCall(context: Context, digits: String, startedAtMs: Long) {
+        prefs(context).edit()
+            .putString(KEY_ACTIVE_CALL_DIGITS, digits)
+            .putLong(KEY_ACTIVE_CALL_START, startedAtMs)
+            .apply()
+    }
+
+    fun clearActiveCall(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_ACTIVE_CALL_DIGITS)
+            .remove(KEY_ACTIVE_CALL_START)
+            .apply()
+    }
     fun setEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_ENABLED, value).apply()
     }
@@ -118,5 +157,15 @@ object SettingsStore {
             .putString(KEY_LAST_CALLER, digits)
             .putLong(KEY_LAST_CALL_TIME, timeMs)
             .apply()
+    }
+}
+
+/** Apply scheduled silence without changing Android Do Not Disturb policy. */
+fun applySilentMode(context: Context) {
+    val audio = context.applicationContext.getSystemService(AudioManager::class.java)
+    audio.ringerMode = if (SettingsStore.noDndVibrateMode(context)) {
+        AudioManager.RINGER_MODE_VIBRATE
+    } else {
+        AudioManager.RINGER_MODE_SILENT
     }
 }

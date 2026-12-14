@@ -1,6 +1,4 @@
 package com.autosilent.app
-
-import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,12 +17,8 @@ class BootReceiver : BroadcastReceiver() {
                     return
                 }
                 AlarmScheduler.scheduleAll(context)
-                val notifications = context.getSystemService(NotificationManager::class.java)
-                if (AlarmScheduler.isWithinSilentHours(context) &&
-                    notifications.isNotificationPolicyAccessGranted) {
-                    context.getSystemService(AudioManager::class.java).ringerMode =
-                        AudioManager.RINGER_MODE_SILENT
-                }
+                if (AlarmScheduler.isWithinSilentHours(context)) applySilentMode(context)
+                else context.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_NORMAL
             }
         }
     }
