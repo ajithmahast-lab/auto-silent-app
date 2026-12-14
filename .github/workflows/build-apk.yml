@@ -39,12 +39,16 @@ jobs:
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
   verify-release-build:
+    needs: update-icon
     name: Verify release compilation
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Check out latest branch after icon generation
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -54,13 +58,15 @@ jobs:
         run: ./gradlew assembleRelease
 
   build-release:
+    needs: update-icon
     name: Build signed release APK
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Check out latest branch after icon generation
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
       - name: Set up JDK 17
         uses: actions/setup-java@v4
