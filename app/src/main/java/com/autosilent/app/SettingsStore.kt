@@ -21,6 +21,8 @@ object SettingsStore {
     private const val KEY_LAST_CALL_DEBUG = "last_call_debug"
     private const val KEY_ACTIVE_CALL_DIGITS = "active_call_digits"
     private const val KEY_ACTIVE_CALL_START = "active_call_start_ms"
+    private const val KEY_RECENT_INCOMING_CALLS = "recent_incoming_calls"
+    private const val REPEAT_CALL_WINDOW_MS = 300_000L
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -157,6 +159,39 @@ object SettingsStore {
             .putString(KEY_LAST_CALLER, digits)
             .putLong(KEY_LAST_CALL_TIME, timeMs)
             .apply()
+    }
+
+    @Synchronized
+    fun recordIncomingCallAndGetCount(context: Context, digits: String, nowMs: Long): Int {
+        val normalizedDigits = normalizeNumber(digits)
+        if (normalizedDigits.isEmpty()) return 0
+
+        val preferences = prefs(context)
+        val recentCalls = try {
+            JSONObject(preferences.getString(KEY_RECENT_INCOMING_CALLS, "{}") ?: "{}")
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val cutoff = nowMs - REPEAT_CALL_WINDOW_MS
+
+        val callerKeys = recentCalls.keys()
+        while (callerKeys.hasNext()) {
+            val caller = callerKeys.next()
+            val stored = recentCalls.optJSONArray(caller) ?: JSONArray()
+            val retained = JSONArray()
+            for (index in 0 until stored.length()) {
+                val timestamp = stored.optLong(index, Long.MIN_VALUE)
+                if (timestamp >= cutoff) retained.put(timestamp)
+            }
+            if (retained.length() == 0) callerKeys.remove()
+            else recentCalls.put(caller, retained)
+        }
+
+        val callerCalls = recentCalls.optJSONArray(normalizedDigits) ?: JSONArray()
+        callerCalls.put(nowMs)
+        recentCalls.put(normalizedDigits, callerCalls)
+        preferences.edit().putString(KEY_RECENT_INCOMING_CALLS, recentCalls.toString()).apply()
+        return callerCalls.length()
     }
 }
 
