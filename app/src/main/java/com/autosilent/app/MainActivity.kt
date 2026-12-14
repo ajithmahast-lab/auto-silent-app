@@ -59,7 +59,7 @@ class MainActivity : Activity() {
     private val callDebugHandler = Handler(Looper.getMainLooper())
     private val callDebugRefresh = object : Runnable {
         override fun run() {
-            if (::lastCallDebugText.isInitialized) {
+            if (this@MainActivity::lastCallDebugText.isInitialized) {
                 lastCallDebugText.text = SettingsStore.lastCallDebug(this@MainActivity)
                     .ifBlank { "No incoming call diagnostics yet." }
                 callDebugHandler.postDelayed(this, 1_000L)
