@@ -201,7 +201,7 @@ class MainActivity : Activity() {
         val safeguardCard = card()
         safeguardCard.addView(sectionTitle("Safeguards & Quick Test"))
         repeatSwitch = Switch(this).apply {
-            text = "Emergency Repeat Call"
+            text = "Emergency Repeat Call (3rd call in 5 mins)"
             textSize = 15f
             isChecked = SettingsStore.isRepeatCallBreakthrough(this@MainActivity)
             setOnCheckedChangeListener { _, checked ->
@@ -209,7 +209,7 @@ class MainActivity : Activity() {
             }
         }
         safeguardCard.addView(repeatSwitch)
-        safeguardCard.addView(label("Ring on the second call from the same number within 3 minutes.", 12, "#667085"))
+        safeguardCard.addView(label("Ring on the third or later call from the same number within 5 minutes.", 12, "#667085"))
         lastCallDebugText = label("No incoming call diagnostics yet.", 12, "#344054").apply {
             setSingleLine(true)
         }
