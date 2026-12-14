@@ -64,7 +64,6 @@ object UpdateManager {
                     readTimeout = 15000
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "AutoSilent-Android-App")
-                    setRequestProperty("Accept", "application/vnd.github+json")
                 }
                 val release = try {
                     if (connection.responseCode !in 200..299) {
