@@ -48,7 +48,6 @@ class MainActivity : Activity() {
     private lateinit var vipList: LinearLayout
     private lateinit var nameInput: EditText
     private lateinit var phoneInput: EditText
-    private lateinit var dndStatus: TextView
     private lateinit var alarmStatus: TextView
     private lateinit var callStatus: TextView
     private lateinit var batteryStatus: TextView
@@ -312,7 +311,7 @@ class MainActivity : Activity() {
             val state = if (AlarmScheduler.isWithinSilentHours(this)) {
                 if (SettingsStore.noDndVibrateMode(this)) "VIBRATE HOURS" else "SILENT HOURS"
             } else "SCHEDULED"
-            "$state • Silent ${formatTime(SettingsStore.startHour(this), SettingsStore.startMinute(this))} – ${formatTime(SettingsStore.endHour(this), SettingsStore.endMinute(this))}" +
+            "$state • ${if (SettingsStore.noDndVibrateMode(this)) "Vibrate" else "Silent"} ${formatTime(SettingsStore.startHour(this), SettingsStore.startMinute(this))} – ${formatTime(SettingsStore.endHour(this), SettingsStore.endMinute(this))}" +
                 if (allOk) "\nAll permissions ready" else "\nSome permissions are pending"
         } else {
             "DISABLED • Auto Silent schedule is OFF"
@@ -360,15 +359,6 @@ class MainActivity : Activity() {
             }
             refreshDashboard()
         }, hour, minute, false).show()
-    }
-
-    private fun applyCurrentScheduleState() {
-        if (AlarmScheduler.isWithinSilentHours(this)) {
-            applySilentMode(this)
-        } else {
-            getSystemService(AudioManager::class.java).ringerMode =
-                AudioManager.RINGER_MODE_NORMAL
-        }
     }
 
     private fun openContactPicker() {
